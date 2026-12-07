@@ -18,6 +18,7 @@ const { createLogger } = require('./src/logger');
 const { SoundpadClient } = require('./src/soundpad-client');
 const { DiscordIpcClient } = require('./src/discord-ipc');
 const { SoundpadPresenceApp } = require('./src/app');
+const { CoverArtResolver } = require('./src/cover-art');
 const { writeStateFile } = require('./src/state-file');
 const P = require('./src/soundpad-protocol');
 
@@ -153,12 +154,16 @@ async function main() {
   const createDiscord = dryRun
     ? () => new DryRunDiscord(log)
     : () => new DiscordIpcClient({ clientId: config.client_id, pipePaths: discordPipes(config) });
+  const coverArt = config.fetch_cover_art
+    ? new CoverArtResolver({ cacheFile: config.cover_cache_file, logger: log })
+    : null;
   const app = new SoundpadPresenceApp({
     config,
     soundpad,
     createDiscord,
     logger: log,
     writeState: dryRun ? null : (state) => writeStateFile(config.state_file, state),
+    coverArt,
   });
 
   log.info('soundpad-rpc запущен, опрос каждые ' + config.poll_interval_ms + ' мс' + (dryRun ? ' (dry-run)' : ''));

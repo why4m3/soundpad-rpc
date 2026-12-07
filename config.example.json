@@ -29,6 +29,9 @@
   // приложением) или ключ из Rich Presence -> Art Assets своего приложения.
   "large_image": "soundpad",
   "large_text": "Soundpad",
+  // Подставлять обложку песни вместо large_image, если нашлось точное совпадение.
+  "fetch_cover_art": true,
+  "cover_cache_file": "",
   "small_image_paused": "",
 
   // Категории, которые не показывать (служебная "все звуки").

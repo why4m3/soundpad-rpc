@@ -24,6 +24,8 @@ const DEFAULTS = Object.freeze({
   paused_state: 'На паузе',
   large_image: 'soundpad',
   large_text: 'Soundpad',
+  fetch_cover_art: true,
+  cover_cache_file: '',
   small_image_paused: '',
   ignored_categories: ['All sounds', 'Все звуки', 'Alle Sounds'],
   state_file: '',
@@ -36,6 +38,11 @@ const DEFAULTS = Object.freeze({
 function defaultStateFile(env = process.env) {
   const base = env.LOCALAPPDATA || os.tmpdir();
   return path.join(base, 'soundpad-rpc', 'state.json');
+}
+
+function defaultCoverCacheFile(env = process.env) {
+  const base = env.LOCALAPPDATA || os.tmpdir();
+  return path.join(base, 'soundpad-rpc', 'cover-cache.json');
 }
 
 function stripJsonComments(text) {
@@ -74,8 +81,10 @@ function normalizeConfig(raw, { env = process.env, baseDir = APP_DIR } = {}) {
     cfg.status_display_type = [0, 1, 2].includes(sdt) ? sdt : null;
   }
   cfg.show_when_paused = cfg.show_when_paused !== false;
+  cfg.fetch_cover_art = cfg.fetch_cover_art !== false;
   if (!Array.isArray(cfg.ignored_categories)) cfg.ignored_categories = [];
   cfg.state_file = cfg.state_file ? path.resolve(baseDir, cfg.state_file) : defaultStateFile(env);
+  cfg.cover_cache_file = cfg.cover_cache_file ? path.resolve(baseDir, cfg.cover_cache_file) : defaultCoverCacheFile(env);
   cfg.log_file = cfg.log_file ? path.resolve(baseDir, cfg.log_file) : '';
   const retry = Number(cfg.discord_retry_ms);
   cfg.discord_retry_ms = Number.isFinite(retry) && retry >= 1000 ? retry : DEFAULTS.discord_retry_ms;
@@ -106,4 +115,4 @@ function loadConfig(configPath = path.join(APP_DIR, 'config.json')) {
   return normalizeConfig(raw, { baseDir: path.dirname(configPath) });
 }
 
-module.exports = { DEFAULTS, APP_DIR, loadConfig, normalizeConfig, validateConfig, stripJsonComments, defaultStateFile };
+module.exports = { DEFAULTS, APP_DIR, loadConfig, normalizeConfig, validateConfig, stripJsonComments, defaultStateFile, defaultCoverCacheFile };

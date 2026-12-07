@@ -16,13 +16,14 @@ const RATE_MAX = 5; // Discord allows about 5 presence updates per 20 s
 const STRONG_METHODS = new Set(['counter', 'text']);
 
 class SoundpadPresenceApp {
-  constructor({ config, soundpad, createDiscord, logger, now = Date.now, writeState = null }) {
+  constructor({ config, soundpad, createDiscord, logger, now = Date.now, writeState = null, coverArt = null }) {
     this.config = config;
     this.soundpad = soundpad;
     this.createDiscord = createDiscord;
     this.log = logger || { info() {}, warn() {}, error() {}, debug() {} };
     this.now = now;
     this.writeState = writeState;
+    this.coverArt = coverArt;
 
     this.prevSample = null;
     this.current = null; // { sound, method, category }
@@ -128,12 +129,34 @@ class SoundpadPresenceApp {
       }
     }
     const prevIndex = this.current && this.current.sound ? this.current.sound.index : null;
-    this.current = { sound: result.sound, method: result.method, category };
+    const prevCover = prevIndex !== null && result.sound && result.sound.index === prevIndex
+      ? this.current.coverUrl
+      : null;
+    this.current = { sound: result.sound, method: result.method, category, coverUrl: prevCover };
     const newIndex = result.sound ? result.sound.index : null;
+    if (result.sound && this.coverArt && this.config.fetch_cover_art !== false) {
+      this.requestCover(result.sound);
+    }
     if (newIndex !== prevIndex || this.reidentifyAt === null) {
       this.log.info('Звук: ' + (P.soundDisplayName(result.sound) || '(не определён)') +
         (category ? ' [' + category + ']' : '') + ' (способ: ' + result.method + ')');
     }
+  }
+
+  requestCover(sound) {
+    const cached = this.coverArt.getCached(sound);
+    if (cached.hit) {
+      if (this.current && this.current.sound && this.current.sound.index === sound.index) {
+        this.current.coverUrl = cached.url;
+      }
+      return;
+    }
+    const targetIndex = sound.index;
+    this.coverArt.resolve(sound).then((url) => {
+      if (url && this.current && this.current.sound && this.current.sound.index === targetIndex) {
+        this.current.coverUrl = url;
+      }
+    }).catch(() => { /* ignore cover lookup failure */ });
   }
 
   async tick() {
@@ -174,6 +197,7 @@ class SoundpadPresenceApp {
       sound: this.current && this.current.sound,
       category: this.current && this.current.category,
       config: this.config,
+      coverUrl: this.current && this.current.coverUrl,
     });
     this.desired = activity;
     this.updateStateFile(activity, sample);

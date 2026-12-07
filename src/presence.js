@@ -115,7 +115,7 @@ function fitField(text, fallback) {
 
 // Builds the Discord activity object, or null when nothing should be shown.
 // sample: { status, positionMs, durationMs, at }
-function buildActivity({ sample, sound, category, config }) {
+function buildActivity({ sample, sound, category, config, coverUrl = null }) {
   if (!sample || !isActiveStatus(sample.status)) return null;
   const paused = sample.status === 'PAUSED';
   if (paused && !config.show_when_paused) return null;
@@ -144,9 +144,10 @@ function buildActivity({ sample, sound, category, config }) {
   }
 
   const assets = {};
-  if (config.large_image) assets.large_image = config.large_image;
+  const largeImage = coverUrl || config.large_image;
+  if (largeImage) assets.large_image = largeImage;
   const largeText = fitField(fillTemplate(config.large_text, values), '');
-  if (largeText && config.large_image) assets.large_text = largeText;
+  if (largeText && largeImage) assets.large_text = largeText;
   if (paused && config.small_image_paused) {
     assets.small_image = config.small_image_paused;
     assets.small_text = fitField(config.paused_state, 'Paused');
