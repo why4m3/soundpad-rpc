@@ -16,6 +16,7 @@ const COMMANDS = Object.freeze({
   position: 'GetPlaybackPositionInMs()',
   duration: 'GetPlaybackDurationInMs()',
   soundlist: 'GetSoundlist()',
+  soundFileCount: 'GetSoundFileCount()',
   categories: 'GetCategories(true, false)',
   titleText: 'GetTitleText()',
   statusBarText: 'GetStatusBarText()',

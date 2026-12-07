@@ -8,7 +8,14 @@ const {
   buildActivity,
   activityChanged,
   snapshotOf,
+  textMatches,
+  durationMatches,
 } = require('./presence');
+
+function needsCategories(config) {
+  return [config.details, config.state, config.paused_state, config.large_text]
+    .some((t) => typeof t === 'string' && t.includes('{category}'));
+}
 const { buildState } = require('./state-file');
 
 const RATE_WINDOW_MS = 20000;
@@ -26,8 +33,12 @@ class SoundpadPresenceApp {
     this.coverArt = coverArt;
 
     this.prevSample = null;
-    this.current = null; // { sound, method, category }
+    this.current = null; // { sound, method, category, coverUrl }
     this.snapshot = null;
+    this.cachedSounds = null;
+    this.cachedSoundCount = null;
+    this.cachedCategories = null;
+    this.lastUsedText = false;
     this.reidentifyAt = null;
     this.snapshotAt = null;
     this.soundpadUp = null;
@@ -89,41 +100,87 @@ class SoundpadPresenceApp {
     return sample;
   }
 
-  async identify(sample) {
-    let sounds;
-    try {
-      sounds = P.parseSoundlist(await this.soundpad.send(P.COMMANDS.soundlist));
-    } catch (err) {
-      this.log.warn('Не удалось получить список звуков: ' + err.message);
-      return;
-    }
+  async readTexts() {
     // Window title / status bar may contain the sound name. Optional: an
     // empty answer never arrives through the pipe, so a command that times
-    // out once is not asked again.
+    // out once is not asked again. Stop after GetTitleText() if it already
+    // carries a sound title (avoids ~150 ms stall on empty GetStatusBarText()).
     const texts = [];
     for (const cmd of this.textCommands.slice()) {
       try {
         const t = await this.soundpad.send(cmd, { timeoutMs: 400 });
-        if (t && P.statusCode(t) === null) texts.push(t);
+        if (t && P.statusCode(t) === null) {
+          texts.push(t);
+          if (cmd === P.COMMANDS.titleText && t.trim().toLowerCase() !== 'soundpad') break;
+        }
       } catch {
         this.textCommands = this.textCommands.filter((c) => c !== cmd);
         this.log.debug(cmd + ' не отвечает, больше не спрашиваю');
       }
     }
-    const result = identifySound({
-      sounds,
-      snapshot: this.snapshot,
-      durationMs: sample.durationMs,
-      current: this.current && this.current.sound,
-      texts,
-    });
-    this.snapshot = snapshotOf(sounds);
+    return texts;
+  }
+
+  async readSoundFileCount() {
+    try {
+      const raw = await this.soundpad.send(P.COMMANDS.soundFileCount, { timeoutMs: 400 });
+      return P.parseInteger(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  async loadSoundlist() {
+    const sounds = P.parseSoundlist(await this.soundpad.send(P.COMMANDS.soundlist));
+    this.cachedSounds = sounds;
+    this.cachedSoundCount = sounds.length;
+    this.cachedCategories = null;
+    return sounds;
+  }
+
+  async identify(sample) {
+    const texts = await this.readTexts();
+
+    // Fast path: match GetTitleText() against the cached soundlist without
+    // forcing Soundpad to serialize hundreds of KB of XML on its UI thread.
+    let result = null;
+    if (this.cachedSounds && this.cachedSounds.length && texts.length) {
+      const count = await this.readSoundFileCount();
+      if (count === null || count === this.cachedSoundCount) {
+        const byText = textMatches(this.cachedSounds, texts).filter((s) => durationMatches(s, sample.durationMs));
+        if (byText.length) {
+          result = { sound: byText[0], method: 'text' };
+        }
+      }
+    }
+
+    if (!result) {
+      let sounds;
+      try {
+        sounds = await this.loadSoundlist();
+      } catch (err) {
+        this.log.warn('Не удалось получить список звуков: ' + err.message);
+        return;
+      }
+      result = identifySound({
+        sounds,
+        snapshot: this.snapshot,
+        durationMs: sample.durationMs,
+        current: this.current && this.current.sound,
+        texts,
+      });
+      this.snapshot = snapshotOf(sounds);
+    }
+
+    this.lastUsedText = result.method === 'text';
 
     let category = '';
-    if (result.sound) {
+    if (result.sound && needsCategories(this.config)) {
       try {
-        const map = P.parseCategories(await this.soundpad.send(P.COMMANDS.categories));
-        category = P.pickCategory(map.get(result.sound.index), this.config.ignored_categories);
+        if (!this.cachedCategories) {
+          this.cachedCategories = P.parseCategories(await this.soundpad.send(P.COMMANDS.categories));
+        }
+        category = P.pickCategory(this.cachedCategories.get(result.sound.index), this.config.ignored_categories);
       } catch (err) {
         this.log.debug('Категории недоступны: ' + err.message);
       }
@@ -177,18 +234,27 @@ class SoundpadPresenceApp {
       }
     } else {
       // Remember play counters while idle, so the next start shows which
-      // sound's counter changed.
-      if (prev && isActiveStatus(prev.status) && sample) this.snapshotAt = sample.at + 1500;
-      else if (sample && !this.snapshot && this.snapshotAt === null) this.snapshotAt = sample.at;
+      // sound's counter changed. Skip the heavy GetSoundlist() call after
+      // stop when GetTitleText() is already identifying tracks directly.
+      if (prev && isActiveStatus(prev.status) && sample) {
+        if (!this.lastUsedText) this.snapshotAt = sample.at + 1500;
+      } else if (sample && !this.snapshot && this.snapshotAt === null) {
+        this.snapshotAt = sample.at;
+      }
       this.current = null;
       this.reidentifyAt = null;
       if (sample && this.snapshotAt !== null && sample.at >= this.snapshotAt) {
         this.snapshotAt = null;
         try {
-          this.snapshot = snapshotOf(P.parseSoundlist(await this.soundpad.send(P.COMMANDS.soundlist)));
+          this.snapshot = snapshotOf(await this.loadSoundlist());
         } catch { /* next time */ }
       }
-      if (!sample) this.snapshot = null;
+      if (!sample) {
+        this.snapshot = null;
+        this.cachedSounds = null;
+        this.cachedSoundCount = null;
+        this.cachedCategories = null;
+      }
     }
     this.prevSample = sample;
 
